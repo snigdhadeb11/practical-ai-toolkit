@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Practical AI Toolkit</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f6f1ff;color:#211b36;font:16px/1.5 system-ui,sans-serif}main{max-width:940px;margin:auto;padding:38px 18px}header{background:linear-gradient(120deg,#251942,#49287c);color:white;padding:36px;border-radius:22px}h1{font-size:clamp(2rem,6vw,3.7rem);letter-spacing:-.055em;line-height:1.05;margin:0}h2{margin-top:0}header p{color:#e9defe}nav{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0}button{font:inherit;cursor:pointer;border:1px solid #76649b;color:#351f59;background:white;border-radius:8px;padding:8px 14px}button[aria-pressed=true],button.primary{background:#4c2583;color:white}button:focus-visible,textarea:focus-visible{outline:3px solid #a52573;outline-offset:3px}section{background:white;border:1px solid #d9ccec;border-radius:16px;padding:22px}label{display:block;font-weight:650;margin-top:12px}textarea{display:block;width:100%;margin:6px 0 14px;min-height:110px;border:1px solid #827497;border-radius:8px;padding:10px;font:inherit;color:inherit}.actions{display:flex;gap:8px;flex-wrap:wrap}.output{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3edf9;border-radius:8px;padding:16px;min-height:55px;margin-bottom:10px}.output:empty{display:none}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}footer{color:#594b6b;margin-top:20px;font-size:.94rem}</style></head>
+<body><main><header><h1>Practical AI Toolkit</h1><p>Turn rough QA notes into an issue. Check which job requirements your experience supports.</p></header>
+<nav aria-label="Choose a tool"><button id="bugTab" aria-controls="bug" aria-pressed="true">Bug Report Coach</button><button id="jobTab" aria-controls="job" aria-pressed="false">Evidence Mapper</button></nav>
+<section id="bug"><h2>Bug Report Coach</h2><p>Paste notes from a product bug. If you have them, label the steps, expected result, actual result, and environment.</p><form id="bugForm"><label for="notes">Bug notes</label><textarea id="notes" required maxlength="12000" placeholder="Checkout button stays disabled after applying a coupon…"></textarea><div class="actions"><button class="primary">Draft report</button><button type="button" id="bugExample">Load sample</button><button type="button" id="copy" disabled>Copy Markdown</button></div></form><pre class="output" id="bugOutput" aria-live="polite"></pre><div id="copyStatus" role="status"></div></section>
+<section id="job" hidden><h2>Job Application Evidence Mapper</h2><p>Paste one requirement and one piece of evidence per line for the clearest results.</p><form id="jobForm"><div class="grid"><div><label for="requirements">Job requirements</label><textarea id="requirements" required maxlength="12000"></textarea></div><div><label for="evidence">Résumé or project evidence</label><textarea id="evidence" required maxlength="12000"></textarea></div></div><div class="actions"><button class="primary">Map evidence</button><button type="button" id="jobExample">Load sample</button></div></form><pre class="output" id="jobOutput" aria-live="polite"></pre></section>
+<footer>Runs locally in this browser. Uses text extraction and keyword similarity. No model API, accounts, or uploads.</footer></main>
+<script>
+const byId = id => document.getElementById(id);
+const cleanLines = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+const switchTool = active => {
+  for (const tool of ['bug', 'job']) {
+    byId(tool).hidden = active !== tool;
+    byId(tool + 'Tab').setAttribute('aria-pressed', String(active === tool));
+  }
+};
+byId('bugTab').onclick = () => switchTool('bug');
+byId('jobTab').onclick = () => switchTool('job');
+const fields = [
+  ['Steps to reproduce', /^(?:steps?(?: to reproduce)?|repro)\s*:\s*/i, 'What actions lead to the issue?'],
+  ['Expected result', /^(?:expected(?: result)?|should)\s*:\s*/i, 'What should happen?'],
+  ['Actual result', /^(?:actual(?: result)?|observed|error)\s*:\s*/i, 'What happened instead? Include the exact message if available.'],
+  ['Environment', /^(?:environment|env|browser|device|version)\s*:\s*/i, 'Which browser, device, or app version was used?']
+];
+function draftReport(notes) {
+  const sections = new Map(fields.map(([label]) => [label, []]));
+  const context = [];
+  let current;
+  for (const line of cleanLines(notes)) {
+    const match = fields.find(([, pattern]) => pattern.test(line));
+    if (match) {
+      current = match[0];
+      const value = line.replace(match[1], '');
+      if (value) sections.get(current).push(value);
+    } else if (/^\d+[.)]\s/.test(line)) {
+      sections.get('Steps to reproduce').push(line);
+    } else if (current) {
+      sections.get(current).push(line);
+    } else {
+      context.push(line);
+    }
+  }
+  const title = context[0]?.slice(0, 90) || 'Bug report';
+  const report = ['# ' + title];
+  if (context.length > 1) report.push('## Context', context.slice(1).join('\n'));
+  const questions = [];
+  for (const [label, , question] of fields) {
+    const values = sections.get(label);
+    report.push('## ' + label, values.length ? values.join('\n') : 'Pending confirmation');
+    if (!values.length) questions.push('- ' + question);
+  }
+  if (questions.length) report.push('## Follow-up questions', questions.join('\n'));
+  return report.join('\n\n');
+}
+byId('bugForm').onsubmit = event => {
+  event.preventDefault();
+  byId('bugOutput').textContent = draftReport(byId('notes').value);
+  byId('copy').disabled = false;
+  byId('copyStatus').textContent = '';
+};
+byId('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(byId('bugOutput').textContent);
+    byId('copyStatus').textContent = 'Copied.';
+  } catch {
+    byId('copyStatus').textContent = 'Clipboard unavailable. Select the report text to copy it.';
+  }
+};
+byId('bugExample').onclick = () => {
+  byId('notes').value = ['Checkout stays disabled after applying a coupon','Steps: Open a cart with one item. Apply SAVE10.','Expected: Checkout becomes available with the updated price.','Actual: The price changes, but Checkout stays disabled.'].join('\n');
+};
+const stop = new Set('a an and are be for in is of on or the to with you your experience strong knowledge ability years'.split(' '));
+const aliases = new Map([['javascript','js'],['typescript','ts'],['postgresql','postgres'],['reactjs','react'],['apis','api'],['tests','test'],['testing','test']]);
+const tokens = value => new Set((value.toLowerCase().match(/[a-z][a-z0-9+#.]*/g) || []).map(word => word.replace(/\.+$/, '')).map(word => aliases.get(word) || word).filter(word => !stop.has(word)));
+function mapEvidence(requirements, evidence) {
+  const candidates = cleanLines(evidence).map(text => ({text, words:tokens(text)}));
+  return cleanLines(requirements).map(requirement => {
+    const terms = [...tokens(requirement)];
+    const matches = candidates.map(candidate => ({text:candidate.text, overlap:terms.filter(term => candidate.words.has(term))}));
+    matches.sort((left, right) => right.overlap.length - left.overlap.length);
+    const best = matches[0];
+    if (!best?.overlap.length) return requirement + '\n  No wording match found. Add a concrete example if you have one.';
+    const status = best.overlap.length >= Math.min(2, terms.length) ? 'Candidate match' : 'Partial wording match';
+    return requirement + '\n  ' + status + ': ' + best.text + '\n  Shared terms: ' + best.overlap.join(', ');
+  }).join('\n\n');
+}
+byId('jobForm').onsubmit = event => {
+  event.preventDefault();
+  byId('jobOutput').textContent = mapEvidence(byId('requirements').value, byId('evidence').value);
+};
+byId('jobExample').onclick = () => {
+  byId('requirements').value = ['Build web interfaces with React and TypeScript','Write automated tests','Manage Kubernetes deployments'].join('\n');
+  byId('evidence').value = ['Built a React storefront with TypeScript for a student project.','Wrote JavaScript test cases for checkout validation.'].join('\n');
+};
+</script></body></html>
